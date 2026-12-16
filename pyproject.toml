@@ -1,0 +1,52 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gpu-dibs"
+version = "0.1.0"
+description = "Self-hosted Discord bot for shared GPU servers: free-GPU alerts, status commands and job start/finish/crash notifications (plus Slack and ntfy)."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [{ name = "Babar Zargar" }]
+keywords = ["gpu", "nvidia", "discord", "bot", "nvml", "slurm-alternative", "lab", "ntfy", "slack"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: GPU :: NVIDIA CUDA",
+    "Intended Audience :: Science/Research",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: System :: Monitoring",
+]
+dependencies = [
+    "discord.py>=2.4,<3",
+    "nvidia-ml-py>=12.535",
+    "tomli>=2.0; python_version < '3.11'",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+gpu-dibs = "gpu_dibs.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/BabarZargar/gpu-dibs"
+Issues = "https://github.com/BabarZargar/gpu-dibs/issues"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+gpu_dibs = ["templates/*", "examples/*.json", "py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = ["ignore:'audioop' is deprecated:DeprecationWarning"]

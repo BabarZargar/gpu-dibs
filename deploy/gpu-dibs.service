@@ -1,0 +1,37 @@
+# systemd USER service for gpu-dibs (no root needed).
+#
+# Install:
+#   mkdir -p ~/.config/systemd/user
+#   cp deploy/gpu-dibs.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now gpu-dibs
+#
+# It starts at boot without anyone logging in only if lingering is on:
+#   loginctl enable-linger "$USER"      (check: loginctl show-user "$USER" -p Linger)
+#
+# ExecStart expects ~/.local/bin/gpu-dibs to point at the gpu-dibs inside your
+# virtualenv/conda env, e.g.:  ln -sf "$CONDA_PREFIX/bin/gpu-dibs" ~/.local/bin/gpu-dibs
+
+[Unit]
+Description=gpu-dibs: shared GPU availability bot
+Documentation=https://github.com/BabarZargar/gpu-dibs
+# Never stop retrying (e.g. if the network is down for a while after a reboot).
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/gpu-dibs run
+Restart=always
+RestartSec=10
+# Exit code 2 means "fix your config": don't restart in a loop. After fixing,
+# run: systemctl --user restart gpu-dibs
+RestartPreventExitStatus=2
+Environment=PYTHONUNBUFFERED=1
+# Be a polite neighbour on a shared server.
+Nice=10
+MemoryMax=200M
+NoNewPrivileges=yes
+# Do NOT add PrivateTmp=yes: the job status folder in /tmp is shared with gpu_run.sh.
+
+[Install]
+WantedBy=default.target

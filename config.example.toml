@@ -1,0 +1,89 @@
+# gpu-dibs configuration
+#
+# Copy to ~/.config/gpu-dibs/config.toml (or run `gpu-dibs init`), then edit.
+# Secrets (bot token, webhook URLs, ntfy topic) do NOT go here: they go in the
+# .env file next to this one (chmod 600). Check your edits with `gpu-dibs check`.
+# All IDs below are fake examples; get real ones with Discord's Developer Mode.
+
+[server]
+# Name shown in messages. Defaults to the machine's hostname.
+name = "lab-gpu-1"
+# Seconds between GPU checks.
+poll_seconds = 30
+# "auto" = NVML, falling back to nvidia-smi. Or force "nvml" or "smi".
+gpu_backend = "auto"
+
+[free]
+# A GPU is announced as FULLY free (and @gpu-watchers is pinged) when BOTH hold
+# continuously for stable_minutes:
+free_gb_threshold = 16      # free memory, GB
+free_util_max = 10          # utilisation, %
+stable_minutes = 3
+# "Busy again" is posted only if "free" was announced, and only after the GPU
+# has been busy this long (so short blips don't post).
+busy_stable_minutes = 1
+# Minimum minutes between two "free" announcements for the same GPU.
+announce_cooldown_min = 15
+
+[notify]
+# /notify uses memory only (utilisation ignored unless the user sets max_util).
+# Requests that never fire are dropped after ttl_hours.
+ttl_hours = 24
+max_per_user = 3
+
+[discord]
+enabled = true
+guild_id = 100000000000000001
+# #gpu-alerts: "GPU free" / "busy again" posts (read-only for members).
+alerts_channel_id = 100000000000000002
+# #gpu-bot: the only channel(s) where slash commands are answered.
+commands_channel_ids = [100000000000000003]
+# #gpu-jobs: job alerts. Only used when no jobs webhook is set in .env.
+jobs_channel_id = 100000000000000004
+# @gpu-watchers: pinged on "fully free". /watch and /unwatch add/remove ONLY
+# this role. It must have no permissions of its own.
+watchers_role_id = 100000000000000005
+
+[jobs]
+# Shared folder for job status files (bot and gpu_run.sh must agree).
+# /tmp is wiped on reboot, which is fine for live status.
+status_dir = "/tmp/gpu-dibs"
+# Where gpu_run.sh writes NAME.log for each user. {user} and {home} are filled
+# in. A user's own `log_dir` below overrides this.
+log_dir_template = "{home}/gpu_jobs"
+# The bot relays job events from status files only if they are this recent.
+relay_max_age_min = 60
+mine_tail_lines = 15
+crash_tail_lines = 10
+
+[slack]
+# Alerts only. Needs GPU_DIBS_SLACK_WEBHOOK in .env.
+enabled = false
+events = ["gpu_free", "job_finished", "job_crashed"]
+
+[ntfy]
+# Phone push via https://ntfy.sh. Needs GPU_DIBS_NTFY_TOPIC in .env (keep the
+# topic random: anyone who knows it can read it).
+enabled = false
+server = "https://ntfy.sh"
+events = ["gpu_free", "job_finished", "job_crashed"]
+priority = 3
+
+[logging]
+level = "INFO"
+# file = "/home/you/.local/state/gpu-dibs/gpu-dibs.log"   # default
+
+[storage]
+# state_dir = "/home/you/.local/state/gpu-dibs"           # default
+
+# Discord user <-> Linux user. Only mapped users can use /mine, appear in /jobs
+# and get job alerts. `log_dir` (optional) is the only folder the bot will read
+# that user's logs from.
+[[users]]
+discord_id = 100000000000000010
+linux_user = "alice"
+log_dir = "/data/alice/experiments/gpu_jobs"
+
+[[users]]
+discord_id = 100000000000000011
+linux_user = "bob"

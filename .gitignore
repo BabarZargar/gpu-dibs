@@ -1,0 +1,32 @@
+# secrets and local config: never commit these
+.env
+*.env
+!.env.example
+config.toml
+!config.example.toml
+
+# runtime state
+*.db
+*.db-wal
+*.db-shm
+*.log
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# os / editors
+.DS_Store
+.idea/
+.vscode/
+
+# your lab-specific files (not part of the published project)
+local/

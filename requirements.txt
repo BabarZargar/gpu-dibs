@@ -1,0 +1,20 @@
+# Exact versions for a reproducible deployment, tested with Python 3.12 (2026-12-05).
+# Install:  pip install -r requirements.txt && pip install --no-deps .
+# (pyproject.toml has the looser ranges used by `pip install gpu-dibs`.)
+discord.py==2.7.1
+aiohttp==3.14.5
+aiohappyeyeballs==2.7.1
+aiosignal==1.4.0
+attrs==26.1.0
+frozenlist==1.8.0
+idna==3.21
+multidict==7.2.1
+propcache==0.5.4
+typing_extensions==4.16.0
+yarl==1.25.1
+nvidia-ml-py==13.615.71
+
+# Only on older/newer Pythons than the tested one:
+tomli==2.5.0; python_version < "3.11"
+async-timeout==5.0.1; python_version < "3.11"
+audioop-lts; python_version >= "3.13"
