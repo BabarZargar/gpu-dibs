@@ -147,6 +147,7 @@ class Config:
     server_name: str = field(default_factory=socket.gethostname)
     poll_seconds: float = 30.0
     gpu_backend: str = "auto"
+    show_script_names: bool = True
     free: FreeRules = field(default_factory=FreeRules)
     notify: NotifySettings = field(default_factory=NotifySettings)
     discord: DiscordSettings = field(default_factory=DiscordSettings)
@@ -339,6 +340,8 @@ def parse_config(
     if backend not in GPU_BACKENDS:
         raise ConfigError(f"[server] 'gpu_backend' must be one of {GPU_BACKENDS}")
 
+    show_script_names = server.get("show_script_names", bool, True)
+
     f = section("free")
     free = FreeRules(
         free_gb_threshold=f.number("free_gb_threshold", 16.0, lo=0.1, hi=4096),
@@ -450,6 +453,7 @@ def parse_config(
         server_name=server_name,
         poll_seconds=poll_seconds,
         gpu_backend=backend,
+        show_script_names=show_script_names,
         free=free,
         notify=notify,
         discord=discord,

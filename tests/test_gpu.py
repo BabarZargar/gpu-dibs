@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import pytest
 
 from gpu_dibs.gpu import (
@@ -10,6 +11,7 @@ from gpu_dibs.gpu import (
     FakeReader,
     GpuReadError,
     ProcResolver,
+    script_name,
     parse_apps_csv,
     parse_gpu_csv,
     short_gpu_name,
@@ -68,6 +70,45 @@ def test_proc_resolver_labels(tmp_path):
     assert r.resolve(11) == (ROOT_OR_CONTAINER, "python3")
     assert r.resolve(12) == ("uid 4242", "python")
     assert r.resolve(99) == (UNKNOWN_CONTAINER, "?")
+
+
+@pytest.mark.parametrize(
+    "argv, name",
+    [
+        (["python", "scripts/finetune.py", "--token", "s3cret"], "finetune.py"),
+        (["/home/a/env/bin/python3.12", "-u", "-W", "ignore", "-Xdev", "/data/a/private/eval.py"], "eval.py"),
+        (["python", "-m", "torch.distributed.run", "x.py"], "torch.distributed.run"),
+        (["python", "-um", "pkg.train"], "pkg.train"),
+        (["python", "-m", "ipykernel_launcher", "-f", "/run/k.json"], "jupyter notebook"),
+        (["python", "-c", "password = 'x'"], None),
+        (["python", "-uc", "secret"], None),
+        (["python", "-"], None),
+        (["python"], None),
+        (["VLLM::EngineCore"], None),
+        (["ollama", "serve", "--key=s3cret"], None),
+        ([""], None),
+        (["python", "a`b*c.py"], "a?b?c.py"),
+    ],
+)
+def test_script_name_never_leaks_arguments(argv, name):
+    assert script_name(argv) == name
+
+
+def test_resolver_reads_script_and_start_time(tmp_path):
+    make_proc(tmp_path, 10, 1001)
+    make_proc(tmp_path, 11, 0)
+    for pid in (10, 11):
+        (tmp_path / str(pid) / "cmdline").write_bytes(b"python\0/data/a/train.py\0--key\0s3cret\0")
+    hz = os.sysconf("SC_CLK_TCK")
+    (tmp_path / "10" / "stat").write_text("10 (my (odd) name) S " + "0 " * 18 + f"{50 * hz} 0 0")
+    (tmp_path / "stat").write_text("cpu 1 2\nbtime 1000\n")
+    names = lambda uid: FakePw("alice")  # noqa: E731
+    r = ProcResolver(tmp_path, names)
+    assert r.resolve(10) == ("alice", "train.py")
+    assert r.resolve(11) == (ROOT_OR_CONTAINER, "python")  # never looked at for root/containers
+    assert r.started_at(10) == 1050
+    assert r.started_at(11) is None and r.started_at(99) is None
+    assert ProcResolver(tmp_path, names, scripts=False).resolve(10) == ("alice", "python")
 
 
 def test_short_name():

@@ -179,7 +179,7 @@ def cmd_check(args: argparse.Namespace) -> int:
         print(f"warning: {w}")
     if not args.no_gpu:
         try:
-            reader = make_reader(cfg.gpu_backend)
+            reader = make_reader(cfg.gpu_backend, scripts=cfg.show_script_names)
             gpus = reader.read()
             print(f"gpus:          {len(gpus)} found via {reader.source}: " + ", ".join(g.label for g in gpus))
             reader.close()
@@ -193,7 +193,7 @@ def cmd_check(args: argparse.Namespace) -> int:
 def _make_reader_or_fake(cfg: Config, fake: Path | None) -> GpuReader:
     if fake is not None:
         return FakeReader.from_file(fake)
-    return make_reader(cfg.gpu_backend)
+    return make_reader(cfg.gpu_backend, scripts=cfg.show_script_names)
 
 
 def cmd_run(args: argparse.Namespace) -> int:

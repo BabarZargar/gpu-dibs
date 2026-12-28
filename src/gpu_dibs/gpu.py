@@ -11,13 +11,15 @@ import csv
 import io
 import json
 import logging
+import os
 import pwd
+import re
 import shutil
 import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Protocol
+from typing import Any, Callable, Protocol, Sequence
 
 log = logging.getLogger(__name__)
 
@@ -47,6 +49,7 @@ class GpuProcess:
     user: str
     command: str
     used_mb: float | None = None
+    started_at: float | None = None
 
     @property
     def is_attributable(self) -> bool:
@@ -108,12 +111,51 @@ class GpuReader(Protocol):
     def close(self) -> None: ...
 
 
-class ProcResolver:
-    """Map a PID to (Linux username, short command name) using /proc.
+_PYTHON_RE = re.compile(r"^python[0-9.]*$")
+_NOTEBOOK = ("ipykernel_launcher", "ipykernel_launcher.py")
 
-    Only ``/proc/<pid>/status`` is read (the command *name*, never the full
-    command line, which can contain paths or secrets). Processes we can't
-    attribute are labelled instead of raising:
+
+def script_name(argv: Sequence[str]) -> str | None:
+    """``["python", "-u", "/x/train.py", "--token", "s3cret"]`` -> ``train.py``.
+
+    Returns only the script's file name or the ``-m`` module. Its folder and every
+    argument are dropped, because they can hold private paths, tokens or passwords.
+    None if this isn't Python running a script (for example ``python -c "..."``).
+    """
+    if not argv or not _PYTHON_RE.match(argv[0].rsplit("/", 1)[-1]):
+        return None
+    found = None
+    rest = iter(argv[1:])
+    for arg in rest:
+        if arg in ("-W", "-X"):
+            next(rest, None)  # these take a value
+        elif arg.startswith(("-W", "-X", "--")):
+            continue
+        elif arg.startswith("-") and len(arg) > 1:
+            flag = next((ch for ch in arg[1:] if ch in "cm"), None)
+            if flag == "c":
+                return None
+            if flag == "m":
+                found = arg[arg.index("m") + 1 :] or next(rest, "")
+                break
+        else:
+            found = arg.rsplit("/", 1)[-1]
+            break
+    if found in _NOTEBOOK:
+        return "jupyter notebook"
+    if not found or found == "-":
+        return None
+    return re.sub(r"[^\w.+-]", "?", found)[:48]
+
+
+class ProcResolver:
+    """Map a PID to (Linux username, script or command name) using /proc.
+
+    For Python jobs of real users the script name is taken from
+    ``/proc/<pid>/cmdline`` by :func:`script_name`; the rest of the command line is
+    thrown away at once and never stored, logged or sent. With ``scripts=False``
+    the command line isn't read at all. Processes we can't attribute are labelled
+    instead of raising:
 
     * no /proc entry (e.g. PID from another namespace) -> ``unknown (container)``
     * uid 0 -> ``root/container`` (Docker jobs usually run as root)
@@ -124,7 +166,10 @@ class ProcResolver:
         self,
         proc_root: Path = Path("/proc"),
         getpwuid: Callable[[int], Any] = pwd.getpwuid,
+        *,
+        scripts: bool = True,
     ) -> None:
+        self.scripts = scripts
         self.proc_root = proc_root
         self._getpwuid = getpwuid
 
@@ -146,9 +191,35 @@ class ProcResolver:
         if uid == 0:
             return ROOT_OR_CONTAINER, name
         try:
-            return self._getpwuid(uid).pw_name, name
+            user = self._getpwuid(uid).pw_name
         except KeyError:
             return f"uid {uid}", name
+        return user, self._script(pid) or name
+
+    def _script(self, pid: int) -> str | None:
+        if not self.scripts:
+            return None
+        try:
+            with open(self.proc_root / str(int(pid)) / "cmdline", "rb") as fh:
+                raw = fh.read(65536)
+        except OSError:
+            return None
+        return script_name(raw.decode(errors="replace").rstrip("\0").split("\0"))
+
+    def started_at(self, pid: int) -> float | None:
+        """When the process started (Unix time), or None if unknown."""
+        try:
+            stat = (self.proc_root / str(int(pid)) / "stat").read_text(errors="replace")
+            # the name in (...) may contain spaces; starttime is the 20th field after it
+            ticks = int(stat.rsplit(")", 1)[1].split()[19])
+            boot = next(
+                int(line.split()[1])
+                for line in (self.proc_root / "stat").read_text().splitlines()
+                if line.startswith("btime ")
+            )
+            return boot + ticks / os.sysconf("SC_CLK_TCK")
+        except (OSError, ValueError, IndexError, StopIteration):
+            return None
 
 
 # --------------------------------------------------------------------------- NVML
@@ -233,7 +304,7 @@ def _build_processes(used_by_pid: dict[int, float | None], resolver: ProcResolve
     procs = []
     for pid, used in used_by_pid.items():
         user, command = resolver.resolve(pid)
-        procs.append(GpuProcess(pid=pid, user=user, command=command, used_mb=used))
+        procs.append(GpuProcess(pid, user, command, used, resolver.started_at(pid)))
     procs.sort(key=lambda p: -(p.used_mb or 0))
     return tuple(procs)
 
@@ -498,12 +569,13 @@ class FakeReader:
         pass
 
 
-def make_reader(backend: str, fake_file: Path | None = None) -> GpuReader:
+def make_reader(backend: str, fake_file: Path | None = None, *, scripts: bool = True) -> GpuReader:
     """Create the reader for ``[server] gpu_backend`` (or the fake one)."""
     if fake_file is not None:
         return FakeReader.from_file(fake_file)
+    resolver = ProcResolver(scripts=scripts)
     if backend == "nvml":
-        return NvmlReader()
+        return NvmlReader(resolver)
     if backend == "smi":
-        return SmiReader()
-    return AutoReader()
+        return SmiReader(resolver)
+    return AutoReader(resolver)

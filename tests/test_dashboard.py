@@ -102,11 +102,15 @@ def test_usage_history_shares_hours_and_marks_gaps():
     assert late.hours == [] and late.day == {} and late.colours["bob"] == 1
 
 
-def test_jobs_list_waiting_first_and_drops_dead_ones():
-    jobs = [job("run", "running", gpu=1, started=10.0), job("wait", "waiting"), job("dead", "waiting"), job("old", "finished")]
-    d = dash([make_gpu()], statuses=jobs, alive=lambda s: s.name != "dead")
-    assert [r[0] for r in d.jobs] == ["wait", "run"]
-    assert (d.jobs_waiting, d.jobs_running) == (1, 1)
+def test_jobs_show_everyones_scripts_and_the_waiting_queue():
+    procs = (GpuProcess(1, "bob", "train.py", 9000, 400.0), GpuProcess(2, "bob", "train.py", 100, 100.0),  # one job
+             GpuProcess(3, "carol", "eval.py", 2000), GpuProcess(4, "gdm", "Xorg", 4),
+             GpuProcess(5, "root/container", "python", 3000))
+    queue = [job("run", "running", gpu=1, started=10.0), job("wait", "waiting"), job("dead", "waiting"), job("old", "finished")]
+    d = dash([make_gpu(1, free_gb=8, util=90, procs=procs)], statuses=queue, alive=lambda s: s.name != "dead")
+    assert d.jobs == (("wait", "alice", "waiting 16 min"), ("train.py", "bob", "GPU 1, 15 min"), ("eval.py", "carol", "GPU 1"))
+    assert (d.jobs_waiting, d.jobs_running) == (1, 2)
+    assert d.tiles[0].held_s == 900  # from the process itself, not only from when recording began
 
 
 def test_text_and_presence():

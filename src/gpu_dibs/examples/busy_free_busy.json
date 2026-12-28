@@ -7,37 +7,37 @@
   "steps": [
     {"repeat": 6, "note": "GPU 1 busy",
      "state": {
-       "0": {"used_gb": 15, "util": 100, "temp": 71, "procs": [{"pid": 4101, "user": "alice", "command": "python", "used_gb": 14.6}]},
-       "1": {"used_gb": 23.2, "util": 99, "temp": 76, "procs": [{"pid": 5202, "user": "bob", "command": "python", "used_gb": 22.8}]}
+       "0": {"used_gb": 15, "util": 100, "temp": 71, "procs": [{"pid": 4101, "user": "alice", "command": "finetune.py", "used_gb": 14.6}]},
+       "1": {"used_gb": 23.2, "util": 99, "temp": 76, "procs": [{"pid": 5202, "user": "bob", "command": "train_unet.py", "used_gb": 22.8}]}
      }},
     {"repeat": 3, "note": "GPU 1 free for only 1.5 min (shorter than the debounce)",
      "state": {
-       "0": {"used_gb": 15, "util": 100, "temp": 71, "procs": [{"pid": 4101, "user": "alice", "command": "python", "used_gb": 14.6}]},
+       "0": {"used_gb": 15, "util": 100, "temp": 71, "procs": [{"pid": 4101, "user": "alice", "command": "finetune.py", "used_gb": 14.6}]},
        "1": {"used_gb": 0.4, "util": 0, "temp": 41}
      }},
     {"repeat": 4, "note": "GPU 1 busy again (the blip was a job restarting)",
      "state": {
-       "0": {"used_gb": 15, "util": 100, "temp": 71, "procs": [{"pid": 4101, "user": "alice", "command": "python", "used_gb": 14.6}]},
-       "1": {"used_gb": 23.2, "util": 98, "temp": 75, "procs": [{"pid": 5240, "user": "bob", "command": "python", "used_gb": 22.8}]}
+       "0": {"used_gb": 15, "util": 100, "temp": 71, "procs": [{"pid": 4101, "user": "alice", "command": "finetune.py", "used_gb": 14.6}]},
+       "1": {"used_gb": 23.2, "util": 98, "temp": 75, "procs": [{"pid": 5240, "user": "bob", "command": "train_unet.py", "used_gb": 22.8}]}
      }},
     {"repeat": 8, "note": "GPU 1 really free",
      "state": {
-       "0": {"used_gb": 15, "util": 100, "temp": 71, "procs": [{"pid": 4101, "user": "alice", "command": "python", "used_gb": 14.6}]},
+       "0": {"used_gb": 15, "util": 100, "temp": 71, "procs": [{"pid": 4101, "user": "alice", "command": "finetune.py", "used_gb": 14.6}]},
        "1": {"used_gb": 0.4, "util": 0, "temp": 40}
      }},
     {"repeat": 1, "note": "one-poll utilisation spike on GPU 1 (no 'busy' post)",
      "state": {
-       "0": {"used_gb": 15, "util": 100, "temp": 71, "procs": [{"pid": 4101, "user": "alice", "command": "python", "used_gb": 14.6}]},
+       "0": {"used_gb": 15, "util": 100, "temp": 71, "procs": [{"pid": 4101, "user": "alice", "command": "finetune.py", "used_gb": 14.6}]},
        "1": {"used_gb": 0.4, "util": 35, "temp": 42}
      }},
     {"repeat": 4, "note": "GPU 1 still free",
      "state": {
-       "0": {"used_gb": 15, "util": 100, "temp": 71, "procs": [{"pid": 4101, "user": "alice", "command": "python", "used_gb": 14.6}]},
+       "0": {"used_gb": 15, "util": 100, "temp": 71, "procs": [{"pid": 4101, "user": "alice", "command": "finetune.py", "used_gb": 14.6}]},
        "1": {"used_gb": 0.4, "util": 0, "temp": 40}
      }},
     {"repeat": 8, "note": "someone takes GPU 1 (one of them inside a container)",
      "state": {
-       "0": {"used_gb": 15, "util": 100, "temp": 71, "procs": [{"pid": 4101, "user": "alice", "command": "python", "used_gb": 14.6}]},
+       "0": {"used_gb": 15, "util": 100, "temp": 71, "procs": [{"pid": 4101, "user": "alice", "command": "finetune.py", "used_gb": 14.6}]},
        "1": {"used_gb": 21, "util": 97, "temp": 74, "procs": [
          {"pid": 6303, "user": "carol", "command": "python", "used_gb": 18.5},
          {"pid": 7404, "user": "root/container", "command": "python3", "used_gb": 2.1}
@@ -46,7 +46,7 @@
     {"repeat": 2, "error": "simulated NVML failure: GPU is lost"},
     {"repeat": 2, "note": "driver back",
      "state": {
-       "0": {"used_gb": 15, "util": 100, "temp": 71, "procs": [{"pid": 4101, "user": "alice", "command": "python", "used_gb": 14.6}]},
+       "0": {"used_gb": 15, "util": 100, "temp": 71, "procs": [{"pid": 4101, "user": "alice", "command": "finetune.py", "used_gb": 14.6}]},
        "1": {"used_gb": 21, "util": 97, "temp": 74, "procs": [{"pid": 6303, "user": "carol", "command": "python", "used_gb": 18.5}]}
      }}
   ]

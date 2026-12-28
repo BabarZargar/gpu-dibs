@@ -12,6 +12,9 @@ name = "lab-gpu-1"
 poll_seconds = 30
 # "auto" = NVML, falling back to nvidia-smi. Or force "nvml" or "smi".
 gpu_backend = "auto"
+# Show which script each GPU process runs, e.g. "train.py". Only the file name is
+# ever used: folders and options are dropped. false = show just "python".
+show_script_names = true
 
 [free]
 # A GPU is announced as FULLY free (and @gpu-watchers is pinged) when BOTH hold

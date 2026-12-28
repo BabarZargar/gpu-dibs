@@ -35,7 +35,8 @@ connecting, measured).
   channel, refreshed every minute by editing the same message, so it never
   notifies anyone. Each GPU is a card with its memory split between the people
   holding it, how long they've had it, and the last 24 hours along the bottom.
-  Below: GPU hours per person this week, `gpu_run.sh` jobs and disk space. A short
+  Below: GPU hours per person this week, everyone's running scripts, `gpu_run.sh`
+  jobs waiting for a GPU, and disk space. A short
   summary also appears under the bot's name.
 * **Job alerts**: started / finished / crashed (with the last log lines) for jobs
   launched through [`scripts/gpu_run.sh`](scripts/gpu_run.sh), sent through a
@@ -293,6 +294,10 @@ to simulate driver failures.
     included, must stay inside that user's `log_dir`.
   * Status files are size-limited, never opened through symlinks, and must be
     owned by the user named inside them.
+* **Command lines:** to show what is running, the bot reads each GPU job's command
+  line but keeps only the script name (`train.py`). Folders and options, which can
+  hold private paths or tokens, are dropped at once: never stored, logged or posted.
+  Set `show_script_names = false` under `[server]` and it doesn't read them at all.
 * **Roles:** `/watch` only touches the single configured role ID, and refuses if
   that role has any permissions.
 

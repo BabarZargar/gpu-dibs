@@ -31,7 +31,8 @@ IDLE_UTIL = 5.0  # utilisation at or below this counts as doing nothing
 
 ACTIVE, IDLE, FREE = "in use", "idle", "free"
 CONTAINER = "container"
-MAX_ROWS = 4  # people and jobs listed under the cards
+MAX_PEOPLE = 5  # rows under the cards
+MAX_JOBS = 6
 MAX_CARDS = 16
 CONTENT_LIMIT = 2000
 
@@ -142,6 +143,28 @@ def read_disks(paths: Sequence[Path]) -> tuple[DiskUse, ...]:
     return tuple(out)
 
 
+def gpu_jobs(tiles: Iterable[Tile]) -> list[tuple[str, str, int, float | None]]:
+    """What people are running, seen from the GPUs: (script, user, GPU, start time).
+
+    This covers everybody, however they started their job. Several processes of one
+    script on one GPU are one job. Containers are left out: we can't see inside.
+    """
+    out = []
+    for t in tiles:
+        people = {u for u, _ in t.holders if is_person(u)}
+        found: dict[tuple[str, str], tuple[float, float | None]] = {}
+        for p in t.gpu.processes:
+            if p.user not in people:
+                continue
+            gb, began = found.get((p.command, p.user), (0.0, None))
+            starts = [x for x in (began, p.started_at) if x is not None]
+            size = p.used_mb / 1024 if p.used_mb is not None else HOLDER_GB  # unknown size: show it
+            found[(p.command, p.user)] = (gb + size, min(starts, default=None))
+        big = sorted(((k, v) for k, v in found.items() if v[0] >= HOLDER_GB), key=lambda kv: -kv[1][0])
+        out += [(name, user, t.gpu.index, began) for (name, user), (_, began) in big]
+    return out
+
+
 def build_dashboard(
     cfg: Config,
     snap: Snapshot,
@@ -166,6 +189,9 @@ def build_dashboard(
             state = ACTIVE
         who = holders(g)
         start = usage.since.get((g.index, who[0][0] if who else ""))
+        if who:  # a process can be older than our records, e.g. right after installing
+            began = [p.started_at for p in g.processes if p.user == who[0][0] and p.started_at is not None]
+            start = min([*began, *([start] if start is not None else [])], default=None)
         held_s = None if start is None else max(0.0, snap.taken_at - start)
         tiles.append(Tile(g, state, who, idle_s, held_s))
 
@@ -178,12 +204,10 @@ def build_dashboard(
 
     active = [s for s in statuses if s.is_active and alive(s) is not False]
     waiting = sorted((s for s in active if s.state == "waiting"), key=lambda s: s.created_at)
-    running = sorted((s for s in active if s.state == "running"), key=lambda s: s.started_at or s.created_at)
+    running = gpu_jobs(tiles)
     rows = [(s.name, s.user, f"waiting {span(now - s.created_at)}") for s in waiting]
-    rows += [
-        (s.name, s.user, (f"GPU {s.gpu}, " if s.gpu is not None else "") + span(s.duration_s(now) or 0))
-        for s in running
-    ]
+    for name, user, gpu, began_at in running:
+        rows.append((name, user, f"GPU {gpu}" + (f", {span(snap.taken_at - began_at)}" if began_at is not None else "")))
     return Dashboard(
         server=cfg.server_name,
         taken_at=snap.taken_at,
@@ -342,22 +366,16 @@ def _draw_card(c: _Canvas, t: Tile, d: Dashboard, x: float, y: float, w: float, 
     else:
         c.text(right, y + 28, label, 15, IDLE_INK if t.state == IDLE else DIM, right=True)
 
-    # free memory, the number people come for
+    # utilisation is the big number; free memory sits under the bar it belongs to
     big, unit, base = (30, 15, y + 66) if compact else (42, 19, y + 78)
-    amount = f"{g.free_gb:.1f}"
+    amount = f"{g.util_pct:.0f}%" if g.util_pct is not None else "n/a"
     c.text(left, base, amount, big, bold=True)
-    c.text(left + c.width(amount, big) + (5 if compact else 8), base, "GB free", unit)
-    busy = f"{g.util_pct:.0f}% busy" if g.util_pct is not None else "busy: n/a"
-    temp = f"{g.temp_c:.0f} C" if g.temp_c is not None else ""
-    if compact:
-        c.text(left, y + 88, busy, 15)
-        c.text(right, y + 88, temp, 15, DIM, right=True)
-    else:
-        c.text(right, y + 60, busy, 16, right=True)
-        c.text(right, y + 80, temp, 16, DIM, right=True)
+    c.text(left + c.width(amount, big) + (5 if compact else 8), base, "util", unit)
+    if g.temp_c is not None:
+        c.text(right, base, f"{g.temp_c:.0f} C", 15 if compact else 17, DIM, right=True)
 
     # memory chips: one per GB (more on big cards), filled by whoever holds them
-    chip_y, chip_h = (y + 98, 22) if compact else (y + 94, 34)
+    chip_y, chip_h = (y + 78, 22) if compact else (y + 94, 34)
     c.box(left, chip_y, room, chip_h, EMPTY)
     if g.total_gb > 0:
         per_gb = room / g.total_gb
@@ -373,8 +391,13 @@ def _draw_card(c: _Canvas, t: Tile, d: Dashboard, x: float, y: float, w: float, 
             if gb < g.total_gb:
                 c.box(left + gb * per_gb - 1, chip_y, 2, chip_h, CARD)
 
+    free_y = y + (121 if compact else 151)
+    c.text(left, free_y, f"{g.free_gb:.1f} GB free", 16, bold=True)
+    if not compact:
+        c.text(right, free_y, f"{g.used_gb:.1f} of {g.total_gb:.1f} GB used", 15, DIM, right=True)
+
     # who
-    name_y = y + (143 if compact else 157)
+    name_y = y + (146 if compact else 177)
     if not t.holders:
         c.text(left, name_y, "Nobody" if compact else "Nobody is using it", 16, DIM)
     lx = left
@@ -414,13 +437,13 @@ def render_png(d: Dashboard) -> bytes:
     cols = 4 if compact else max(1, min(2, len(tiles)))
     gap = 12 if compact else 16
     card_w = (inner - gap * (cols - 1)) / cols
-    body = 158 if compact else 196
+    body = 160 if compact else 214
     row_h = body + 30 + gap
     y_cards = 62
     y_cap = y_cards + -(-len(tiles) // cols) * row_h + 10
     y_low = y_cap + 22
-    people = [(u, h) for u, h in d.usage.hours if h >= 0.1][:MAX_ROWS] if d.show_hours else []
-    jobs = d.jobs[:MAX_ROWS]
+    people = [(u, h) for u, h in d.usage.hours if h >= 0.1][:MAX_PEOPLE] if d.show_hours else []
+    jobs = d.jobs[:MAX_JOBS]
     more_jobs = len(d.jobs) - len(jobs)
     rows = max(1, len(people), len(jobs) + (1 if more_jobs else 0))
     c = _Canvas(int(y_low + 32 + 24 * rows + 6))
@@ -473,7 +496,7 @@ def render_png(d: Dashboard) -> bytes:
         c.text(end, y, detail, 15, DIM, right=True, room=detail_room)
         c.text(x + 16, y, name, 16, room=end - x - 28 - min(detail_room, c.width(detail, 15)))
     if more_jobs:
-        c.text(x, y_low + 44 + 24 * len(jobs), f"{more_jobs} more in /jobs", 16, DIM)
+        c.text(x, y_low + 44 + 24 * len(jobs), f"{more_jobs} more in /status", 16, DIM)
 
     out = io.BytesIO()
     c.image.reduce(2).save(out, "PNG")
