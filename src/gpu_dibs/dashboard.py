@@ -366,13 +366,17 @@ def _draw_card(c: _Canvas, t: Tile, d: Dashboard, x: float, y: float, w: float, 
     else:
         c.text(right, y + 28, label, 15, IDLE_INK if t.state == IDLE else DIM, right=True)
 
-    # utilisation is the big number; free memory sits under the bar it belongs to
+    # memory used is the big number, because the bar right below it shows the same thing
     big, unit, base = (30, 15, y + 66) if compact else (42, 19, y + 78)
-    amount = f"{g.util_pct:.0f}%" if g.util_pct is not None else "n/a"
+    amount = f"{g.used_gb:.0f}" if compact else f"{g.used_gb:.1f}"
+    total = f"/ {g.total_gb:.0f} GB" if compact else f"of {g.total_gb:.1f} GB"
+    total_x = left + c.width(amount, big) + (5 if compact else 8)
     c.text(left, base, amount, big, bold=True)
-    c.text(left + c.width(amount, big) + (5 if compact else 8), base, "util", unit)
+    c.text(total_x, base, total, unit)
     if g.temp_c is not None:
-        c.text(right, base, f"{g.temp_c:.0f} C", 15 if compact else 17, DIM, right=True)
+        temp, size = f"{g.temp_c:.0f} C", 15 if compact else 17
+        if total_x + c.width(total, unit) + 6 <= right - c.width(temp, size):  # never overlap
+            c.text(right, base, temp, size, DIM, right=True)
 
     # memory chips: one per GB (more on big cards), filled by whoever holds them
     chip_y, chip_h = (y + 78, 22) if compact else (y + 94, 34)
@@ -393,8 +397,8 @@ def _draw_card(c: _Canvas, t: Tile, d: Dashboard, x: float, y: float, w: float, 
 
     free_y = y + (121 if compact else 151)
     c.text(left, free_y, f"{g.free_gb:.1f} GB free", 16, bold=True)
-    if not compact:
-        c.text(right, free_y, f"{g.used_gb:.1f} of {g.total_gb:.1f} GB used", 15, DIM, right=True)
+    util = f"{g.util_pct:.0f}% util" if g.util_pct is not None else "util n/a"
+    c.text(right, free_y, util, 15 if compact else 16, right=True)
 
     # who
     name_y = y + (146 if compact else 177)
