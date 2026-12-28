@@ -11,6 +11,7 @@ import asyncio
 import io
 import logging
 import signal
+import sqlite3
 import time
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -22,7 +23,7 @@ from discord import app_commands
 
 from . import views
 from .config import Config, UserLink
-from .dashboard import Dashboard, IdleTracker, build_dashboard, dashboard_text, presence_text, read_disks, render_png
+from .dashboard import Dashboard, IdleTracker, Usage, build_dashboard, dashboard_text, presence_text, read_disks, render_png
 from .gpu import GpuReader, GpuState, Snapshot
 from .jobs import process_alive, read_log_tail, recent_logs, scan_status_dir
 from .monitor import Clock, Engine, JobRelay, run_monitor
@@ -130,8 +131,15 @@ class GpuDibsBot(discord.Client):
             asyncio.ensure_future(self.close())
 
     def _set_latest(self, snap: Snapshot) -> None:
-        self.latest = snap
+        previous, self.latest = self.latest, snap
         self.idle.update(snap.gpus, snap.taken_at)
+        if self.cfg.dashboard.channel_id:
+            # Count at most a few polls: while reads fail we don't know who used the GPU.
+            elapsed = snap.taken_at - previous.taken_at if previous else 0.0
+            try:
+                self.store.record_usage(snap.gpus, snap.taken_at, max(0.0, min(elapsed, 3 * self.cfg.poll_seconds)))
+            except sqlite3.Error as exc:  # history is nice to have; alerts must go on
+                log.warning("could not record GPU usage: %s", exc)
 
     async def on_ready(self) -> None:
         assert self.user is not None
@@ -173,21 +181,22 @@ class GpuDibsBot(discord.Client):
                 last_error = error
             await asyncio.sleep(self.cfg.dashboard.update_seconds)
 
-    def _draw_dashboard(self, snap: Snapshot) -> tuple[Dashboard, bytes]:
+    def _draw_dashboard(self, snap: Snapshot, usage: Usage) -> tuple[Dashboard, bytes]:
         """Reads small files and draws the PNG; runs in a worker thread."""
         mapped = {u.linux_user for u in self.cfg.users}
         statuses = [s for s in scan_status_dir(self.cfg.jobs.status_dir) if s.user in mapped]
         data = build_dashboard(
             self.cfg, snap, self.idle, statuses, time.time(),
-            lambda s: process_alive(s.pid, s.user), read_disks(self.cfg.dashboard.disks),
+            lambda s: process_alive(s.pid, s.user), read_disks(self.cfg.dashboard.disks), usage,
         )
-        return data, render_png(data, self.cfg.dashboard.theme)
+        return data, render_png(data)
 
     async def update_dashboard(self, snap: Snapshot) -> None:
         """Edit the one dashboard message, or post it if it doesn't exist (any more)."""
         channel_id = self.cfg.dashboard.channel_id
         assert channel_id is not None
-        data, png = await asyncio.to_thread(self._draw_dashboard, snap)
+        usage = self.store.load_usage(snap.taken_at)  # SQLite stays on this thread
+        data, png = await asyncio.to_thread(self._draw_dashboard, snap, usage)
         text = dashboard_text(data)
 
         def picture() -> discord.File:

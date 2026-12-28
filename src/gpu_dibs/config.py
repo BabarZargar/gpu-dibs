@@ -41,7 +41,6 @@ ALERT_KINDS = frozenset(
 )
 LINUX_USER_RE = re.compile(r"^[a-z_][a-z0-9_.-]{0,31}\$?$")
 GPU_BACKENDS = ("auto", "nvml", "smi")
-DASHBOARD_THEMES = ("dark", "light")
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
 
 _MISSING = object()
@@ -95,8 +94,8 @@ class DashboardSettings:
 
     channel_id: int | None = None
     update_seconds: float = 60.0
-    theme: str = "dark"
     idle_minutes: float = 10.0
+    show_hours: bool = True
     disks: tuple[Path, ...] = ()
 
 
@@ -380,17 +379,14 @@ def parse_config(
         warnings.append("[discord] watchers_role_id not set: free-GPU posts won't ping anyone and /watch is off")
 
     b = section("dashboard")
-    theme = b.get("theme", str, "dark")
-    if theme not in DASHBOARD_THEMES:
-        raise ConfigError(f"[dashboard] 'theme' must be one of {DASHBOARD_THEMES}")
     disks = b.get("disks", list, [])
     if any(not isinstance(p, str) or not Path(p).is_absolute() for p in disks):
         raise ConfigError("[dashboard] 'disks' must be a list of absolute paths")
     dashboard = DashboardSettings(
         channel_id=b.snowflake("channel_id", required=False),
         update_seconds=b.number("update_seconds", 60.0, lo=15, hi=3600),
-        theme=theme,
         idle_minutes=b.number("idle_minutes", 10.0, lo=0, hi=1440),
+        show_hours=b.get("show_hours", bool, True),
         disks=tuple(Path(p) for p in disks),
     )
 

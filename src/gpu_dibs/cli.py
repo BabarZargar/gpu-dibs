@@ -20,6 +20,7 @@ import pwd
 import secrets
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import time
@@ -161,7 +162,7 @@ def cmd_check(args: argparse.Namespace) -> int:
         print(f"               jobs channel {d.jobs_channel_id} · watchers role {d.watchers_role_id}")
     b = cfg.dashboard
     print(
-        f"dashboard:     channel {b.channel_id} · every {b.update_seconds:g}s · {b.theme}"
+        f"dashboard:     channel {b.channel_id} · every {b.update_seconds:g}s"
         if b.channel_id
         else "dashboard:     off (set [dashboard] channel_id to turn it on)"
     )
@@ -398,16 +399,24 @@ def cmd_status(args: argparse.Namespace) -> int:
     reader.close()
     if args.image:
         # Imported here so the job hook never loads the drawing library.
-        from .dashboard import IdleTracker, build_dashboard, read_disks, render_png
+        from .dashboard import IdleTracker, Usage, build_dashboard, read_disks, render_png
 
         snap = Snapshot(gpus=gpus, taken_at=time.time(), source=reader.source)
         mapped = {u.linux_user for u in cfg.users}
         jobs = [s for s in scan_status_dir(cfg.jobs.status_dir) if s.user in mapped]
+        usage = Usage()
+        store = None if args.fake else Store.open_readonly(cfg.db_path)
+        if store is not None:
+            try:
+                usage = store.load_usage(snap.taken_at)
+            except sqlite3.Error:
+                pass  # state.db from before usage was recorded
+            store.close()
         data = build_dashboard(
             cfg, snap, IdleTracker(), jobs, snap.taken_at,
-            lambda s: process_alive(s.pid, s.user), read_disks(cfg.dashboard.disks),
+            lambda s: process_alive(s.pid, s.user), read_disks(cfg.dashboard.disks), usage,
         )
-        args.image.write_bytes(render_png(data, cfg.dashboard.theme))
+        args.image.write_bytes(render_png(data))
         print(f"wrote {args.image}")
     return 0
 

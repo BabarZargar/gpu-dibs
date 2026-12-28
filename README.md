@@ -33,9 +33,10 @@ connecting, measured).
   attributed to a person).
 * **Live dashboard** (optional): one picture of every GPU in a `#gpu-status`
   channel, refreshed every minute by editing the same message, so it never
-  notifies anyone. It shows utilisation, memory, who's on each GPU, GPUs whose
-  memory is held but idle, disk space and the `gpu_run.sh` queue. A short summary
-  also appears under the bot's name.
+  notifies anyone. Each GPU is a card with its memory split between the people
+  holding it, how long they've had it, and the last 24 hours along the bottom.
+  Below: GPU hours per person this week, `gpu_run.sh` jobs and disk space. A short
+  summary also appears under the bot's name.
 * **Job alerts**: started / finished / crashed (with the last log lines) for jobs
   launched through [`scripts/gpu_run.sh`](scripts/gpu_run.sh), sent through a
   webhook so they work even when the bot is down.
@@ -145,6 +146,10 @@ disks = ["/data"]        # optional: show disk space
 Preview the picture without Discord: `gpu-dibs status --image dashboard.png`.
 "Idle" means memory has been held at ≤ 5 % utilisation for `idle_minutes`
 (default 10). It's a hint: a job loading data can look idle too.
+
+The bot records who holds each GPU only while the dashboard is on, and keeps 7
+days in its private `state.db`. People sharing a GPU split its hours by memory.
+Tell your team, and set `show_hours = false` if they'd rather not see the totals.
 
 The bot runs as one Linux user and can only read logs that user can read. If it
 can't read a log, `/mine` says *log not readable by the bot* instead of failing.

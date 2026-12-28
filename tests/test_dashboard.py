@@ -10,9 +10,10 @@ import pytest
 from conftest import make_gpu
 from PIL import Image
 
-from gpu_dibs.config import Config, ConfigError, parse_config
+from gpu_dibs.config import Config, ConfigError, DashboardSettings, parse_config
 from gpu_dibs.dashboard import (
-    ACTIVE, FREE, IDLE, PARTIAL, IdleTracker, build_dashboard, dashboard_text, presence_text, render_png, users_of,
+    ACTIVE, FREE, IDLE, SLOT_S, IdleTracker, Usage, build_dashboard, dashboard_text, headline, holders, presence_text,
+    render_png, span,
 )
 from gpu_dibs.gpu import FakeReader, GpuProcess, Snapshot
 from gpu_dibs.jobs import JobStatus
@@ -22,8 +23,8 @@ from gpu_dibs.store import Store
 ALICE = GpuProcess(1, "alice", "python", 4096)
 
 
-def dash(gpus, idle=None, now=1000.0, statuses=(), alive=lambda s: True, cfg=Config(server_name="host")):
-    return build_dashboard(cfg, Snapshot(tuple(gpus), now, "nvml"), idle or IdleTracker(), statuses, now, alive)
+def dash(gpus, idle=None, now=1000.0, statuses=(), alive=lambda s: True, cfg=Config(server_name="host"), usage=Usage()):
+    return build_dashboard(cfg, Snapshot(tuple(gpus), now, "nvml"), idle or IdleTracker(), statuses, now, alive, usage=usage)
 
 
 def job(name, state, **kw):
@@ -34,11 +35,11 @@ def test_idle_needs_held_memory_for_the_whole_time():
     held = make_gpu(1, free_gb=4, util=0, procs=(ALICE,))
     idle = IdleTracker()
     idle.update([held], 0)
-    assert dash([held], idle, now=599).tiles[0].state == PARTIAL
+    assert dash([held], idle, now=599).tiles[0].state == ACTIVE
     assert dash([held], idle, now=600).tiles[0].state == IDLE
     idle.update([make_gpu(1, free_gb=4, util=80)], 630)  # any work resets it
     idle.update([held], 660)
-    assert dash([held], idle, now=700).tiles[0].state == PARTIAL
+    assert dash([held], idle, now=700).tiles[0].state == ACTIVE
     empty = make_gpu(1, free_gb=23.9, util=0)
     idle.update([empty], 0)
     assert idle.idle_seconds(1, 9999) is None and dash([empty], idle).tiles[0].state == FREE
@@ -51,10 +52,54 @@ def test_unknown_utilisation_is_never_called_idle_or_free():
     assert dash([gpu], idle, now=9999).tiles[0].state == ACTIVE
 
 
-def test_users_are_summed_and_sorted():
+def test_holders_merge_containers_and_skip_tiny_ones():
     procs = (ALICE, GpuProcess(2, "bob", "python", 8192), GpuProcess(3, "alice", "python", 1024),
-             GpuProcess(4, "unknown (container)", "?", None))
-    assert users_of(make_gpu(procs=procs)) == (("bob", 8.0), ("alice", 5.0), ("unknown (container)", None))
+             GpuProcess(4, "unknown (container)", "?", None), GpuProcess(5, "root/container", "?", None),
+             GpuProcess(6, "gdm", "Xorg", 4))
+    who = holders(make_gpu(free_gb=8, procs=procs))  # 16 GB used, 13 of them explained
+    assert [u for u, _ in who] == ["bob", "alice", "container"]
+    assert [round(gb) for _, gb in who] == [8, 5, 3]
+    assert holders(make_gpu(free_gb=23.9, procs=(procs[-1],))) == ()
+
+
+def test_people_get_different_colours_before_any_history():
+    gpus = [make_gpu(0, free_gb=4, procs=(ALICE,)), make_gpu(1, free_gb=4, procs=(GpuProcess(2, "bob", "p", 4096),))]
+    assert dash(gpus).usage.colours == {"alice": 0, "bob": 1}
+    assert dash(gpus, usage=Usage(colours={"bob": 0})).usage.colours == {"bob": 0, "alice": 1}
+
+
+def test_headline_and_span():
+    free, part, full = make_gpu(0, free_gb=22), make_gpu(1, free_gb=12.9, util=90), make_gpu(1, free_gb=0.4, util=90)
+    assert headline(dash([free, make_gpu(1, free_gb=22)])) == "Both GPUs are free"
+    assert headline(dash([free, part])) == "GPU 0 is free"
+    assert headline(dash([full, part])) == "12 GB free on GPU 1"
+    assert headline(dash([full])) == "The GPU is full"
+    assert [span(x) for x in (0, 3599, 5400, 3 * 86400)] == ["0 min", "59 min", "1 h", "3 days"]
+
+
+def test_usage_history_shares_hours_and_marks_gaps():
+    store = Store(":memory:")
+    t0 = 1000 * SLOT_S
+    both = make_gpu(1, free_gb=12, util=90, procs=(GpuProcess(1, "alice", "p", 9 * 1024), GpuProcess(2, "bob", "p", 3 * 1024)))
+    empty = make_gpu(1, free_gb=24)
+    for i in range(60):  # one full slot shared 3:1
+        store.record_usage([both], t0 + i * 30, 30)
+    for i in range(40):  # next slot: free for 20 of 30 minutes, then shared again
+        store.record_usage([empty], t0 + SLOT_S + i * 30, 30)
+    for i in range(40, 60):
+        store.record_usage([both], t0 + SLOT_S + i * 30, 30)
+    now = t0 + 2 * SLOT_S - 30
+    use = store.load_usage(now)
+    assert list(use.day[1][-3:]) == [None, "alice", ""] and len(use.day[1]) == 48
+    assert {u: round(h, 3) for u, h in use.hours} == {"alice": 0.5, "bob": 0.167}
+    assert use.since == {(1, "alice"): t0 + SLOT_S + 1200, (1, "bob"): t0 + SLOT_S + 1200}
+    assert use.colours == {"alice": 0, "bob": 1}
+    assert dash([both], now=now, usage=use).tiles[0].held_s == 570
+    store.record_usage([both], now + 3600, 0)  # bot was down for an hour: "held since" starts again
+    assert store.load_usage(now + 3600).since[(1, "alice")] == now + 3600
+    store.record_usage([empty], now + 9 * 86400, 0)  # old slots are dropped, colours stay
+    late = store.load_usage(now + 9 * 86400)
+    assert late.hours == [] and late.day == {} and late.colours["bob"] == 1
 
 
 def test_jobs_list_waiting_first_and_drops_dead_ones():
@@ -72,22 +117,23 @@ def test_text_and_presence():
     assert len(presence_text(many)) <= 128 and len(dashboard_text(many)) <= 2000
 
 
-@pytest.mark.parametrize("theme", ["dark", "light"])
-@pytest.mark.parametrize("count", [0, 1, 2, 5, 10])
-def test_picture_draws_for_any_gpu_count(theme, count):
+@pytest.mark.parametrize("hours", [True, False])
+@pytest.mark.parametrize("count", [0, 1, 2, 5, 40])
+def test_picture_draws_for_any_gpu_count(hours, count):
     procs = tuple(GpuProcess(i, f"üser-with-a-very-long-name-{i}", "python", 100) for i in range(6))
     gpus = [make_gpu(i, free_gb=3, util=None if i else 0, procs=procs) for i in range(count)]
     idle = IdleTracker()
     idle.update(gpus, 0)
-    png = render_png(dash(gpus, idle, now=9999, statuses=[job(f"j{i}", "waiting") for i in range(9)]), theme)
-    assert Image.open(io.BytesIO(png)).width == 1520 and len(png) < 500_000
+    png = render_png(dash(gpus, idle, now=9999, statuses=[job(f"j{i}", "waiting") for i in range(9)],
+                          cfg=Config(server_name="host", dashboard=DashboardSettings(show_hours=hours))))
+    assert Image.open(io.BytesIO(png)).width == 1140 and len(png) < 500_000
 
 
 def test_config():
     base = {"discord": {"enabled": False}}
     assert parse_config(base, {}).dashboard.channel_id is None
     assert parse_config({**base, "dashboard": {"channel_id": 6, "disks": ["/data"]}}, {}).dashboard.channel_id == 6
-    for bad in ({"theme": "pink"}, {"disks": ["data"]}, {"update_seconds": 1}):
+    for bad in ({"show_hours": "no"}, {"disks": ["data"]}, {"update_seconds": 1}):
         with pytest.raises(ConfigError, match="dashboard"):
             parse_config({**base, "dashboard": bad}, {})
 
@@ -138,6 +184,9 @@ def test_bot_edits_one_message_and_reposts_if_deleted(tmp_path):
                 assert kw["activity"].name == "GPU0 free"
 
             bot.change_presence = presence
+            bot._set_latest(Snapshot((make_gpu(0),), 940.0, "nvml"))
+            bot._set_latest(Snapshot((make_gpu(0),), 1000.0, "nvml"))
+            assert store.load_usage(1000.0).day[0][-1] == ""  # recorded, and free
             await bot.update_dashboard(Snapshot((make_gpu(0),), 1000.0, "nvml"))
             if restart:
                 deleted.add(101)

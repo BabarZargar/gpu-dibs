@@ -10,7 +10,10 @@ from __future__ import annotations
 import os
 import sqlite3
 from pathlib import Path
+from typing import Sequence
 
+from .dashboard import DAY_SLOTS, SLOT_S, WEEK_S, Usage, holders, is_person
+from .gpu import GpuState
 from .tracker import AnnounceState, NotifyRequest
 
 SCHEMA = """
@@ -41,6 +44,24 @@ CREATE TABLE IF NOT EXISTS relayed_events (
 CREATE TABLE IF NOT EXISTS dashboard_message (
     channel_id  INTEGER PRIMARY KEY,
     message_id  INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS usage_slots (
+    slot     INTEGER NOT NULL,  -- half hours since 1970
+    gpu      INTEGER NOT NULL,
+    user     TEXT    NOT NULL,  -- '' = time this GPU was watched at all
+    seconds  REAL    NOT NULL,
+    PRIMARY KEY (slot, gpu, user)
+);
+CREATE TABLE IF NOT EXISTS usage_holds (
+    gpu        INTEGER NOT NULL,
+    user       TEXT    NOT NULL,  -- '' = nobody
+    since      REAL    NOT NULL,
+    last_seen  REAL    NOT NULL,
+    PRIMARY KEY (gpu, user)
+);
+CREATE TABLE IF NOT EXISTS user_colours (
+    user  TEXT PRIMARY KEY,
+    n     INTEGER NOT NULL
 );
 """
 
@@ -198,6 +219,73 @@ class Store:
             "INSERT OR REPLACE INTO dashboard_message (channel_id, message_id) VALUES (?, ?)", (channel_id, message_id)
         )
         self._db.commit()
+
+    # --------------------------------------------------------------- usage history
+
+    def record_usage(self, gpus: Sequence[GpuState], now: float, elapsed: float) -> None:
+        """Add ``elapsed`` seconds of the current holders to the history.
+
+        People sharing a GPU share its time in proportion to their memory, so a
+        GPU never gives out more than one GPU hour per hour.
+        """
+        slot = int(now // SLOT_S)
+        for g in gpus:
+            who = holders(g)
+            total = sum(gb for _, gb in who)
+            shares = [("", elapsed), *((user, elapsed * gb / total) for user, gb in who)]
+            if elapsed > 0:
+                self._db.executemany(
+                    "INSERT INTO usage_slots (slot, gpu, user, seconds) VALUES (?, ?, ?, ?)"
+                    " ON CONFLICT(slot, gpu, user) DO UPDATE SET seconds = seconds + excluded.seconds",
+                    [(slot, g.index, user, s) for user, s in shares],
+                )
+            present = [user for user, _ in who] or [""]
+            for user in present:
+                self._db.execute(
+                    "INSERT INTO usage_holds (gpu, user, since, last_seen) VALUES (?, ?, ?, ?)"
+                    " ON CONFLICT(gpu, user) DO UPDATE SET last_seen = excluded.last_seen,"
+                    # a bot restart is fine; after a longer gap we can't know, so start again
+                    " since = CASE WHEN excluded.last_seen - last_seen > 600 THEN excluded.since ELSE since END",
+                    (g.index, user, now, now),
+                )
+                if user and is_person(user):
+                    self._db.execute(
+                        "INSERT OR IGNORE INTO user_colours (user, n) SELECT ?, COUNT(*) FROM user_colours", (user,)
+                    )
+            marks = ",".join("?" * len(present))
+            self._db.execute(f"DELETE FROM usage_holds WHERE gpu = ? AND user NOT IN ({marks})", (g.index, *present))
+        self._db.execute("DELETE FROM usage_slots WHERE slot < ?", (slot - WEEK_S // SLOT_S,))
+        self._db.commit()
+
+    def load_usage(self, now: float) -> Usage:
+        """History for the dashboard: 24 h per GPU, GPU hours for 7 days, current holds, colours."""
+        newest = int(now // SLOT_S)
+        first = newest - DAY_SLOTS + 1
+        by_slot: dict[tuple[int, int], dict[str, float]] = {}
+        for slot, gpu, user, seconds in self._db.execute(
+            "SELECT slot, gpu, user, seconds FROM usage_slots WHERE slot BETWEEN ? AND ?", (first, newest)
+        ):
+            by_slot.setdefault((gpu, slot), {})[user] = seconds
+
+        def main_user(gpu: int, slot: int) -> str | None:
+            seen = dict(by_slot.get((gpu, slot), {}))
+            watched = seen.pop("", 0.0)
+            if not watched:
+                return None
+            return max(seen, key=lambda u: seen[u]) if sum(seen.values()) > watched / 2 else ""
+
+        day = {gpu: [main_user(gpu, s) for s in range(first, newest + 1)] for gpu in {g for g, _ in by_slot}}
+        hours = self._db.execute(
+            "SELECT user, SUM(seconds) / 3600 FROM usage_slots WHERE user != '' AND slot > ?"
+            " GROUP BY user ORDER BY 2 DESC, 1",
+            (newest - WEEK_S // SLOT_S,),
+        ).fetchall()
+        return Usage(
+            day=day,
+            hours=[(u, h) for u, h in hours if is_person(u)],
+            since={(g, u): t for g, u, t in self._db.execute("SELECT gpu, user, since FROM usage_holds")},
+            colours=dict(self._db.execute("SELECT user, n FROM user_colours")),
+        )
 
     # ------------------------------------------------------------------ relay dedup
 

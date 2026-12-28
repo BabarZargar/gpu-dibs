@@ -50,9 +50,10 @@ watchers_role_id = 100000000000000005
 # such as #gpu-status. Also shows a short summary under the bot's name.
 # channel_id = 100000000000000006
 update_seconds = 60
-theme = "dark"              # or "light"
 # Flag a GPU as idle when its memory is held but it has done nothing this long.
 idle_minutes = 10
+# Show everyone's GPU hours for the last 7 days. Set to false to hide it.
+show_hours = true
 # Disks to show, e.g. ["/data"]. Empty = none.
 disks = []
 
