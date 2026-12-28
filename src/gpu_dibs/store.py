@@ -38,6 +38,10 @@ CREATE TABLE IF NOT EXISTS relayed_events (
     key  TEXT PRIMARY KEY,
     at   REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS dashboard_message (
+    channel_id  INTEGER PRIMARY KEY,
+    message_id  INTEGER NOT NULL
+);
 """
 
 _NOTIFY_COLS = "id, discord_id, channel_id, gb, gpu, max_util, dm, created_at, expires_at"
@@ -180,6 +184,20 @@ class Store:
     def job_alerts_enabled(self, discord_id: int) -> bool:
         row = self._db.execute("SELECT 1 FROM job_alert_optout WHERE discord_id = ?", (discord_id,)).fetchone()
         return row is None
+
+    # ----------------------------------------------------------- dashboard message
+
+    def dashboard_message(self, channel_id: int) -> int | None:
+        row = self._db.execute(
+            "SELECT message_id FROM dashboard_message WHERE channel_id = ?", (channel_id,)
+        ).fetchone()
+        return int(row[0]) if row else None
+
+    def save_dashboard_message(self, channel_id: int, message_id: int) -> None:
+        self._db.execute(
+            "INSERT OR REPLACE INTO dashboard_message (channel_id, message_id) VALUES (?, ?)", (channel_id, message_id)
+        )
+        self._db.commit()
 
     # ------------------------------------------------------------------ relay dedup
 

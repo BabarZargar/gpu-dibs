@@ -39,13 +39,15 @@ from .config import (
     load_config,
     load_config_optional,
 )
-from .gpu import FakeReader, GpuReader, GpuReadError, GpuState, make_reader, short_gpu_name
+from .gpu import FakeReader, GpuReader, GpuReadError, GpuState, Snapshot, make_reader, short_gpu_name
 from .jobs import (
     JOB_NAME_RE,
     JobStatus,
     crash_tail,
     ensure_status_dir,
+    process_alive,
     read_status,
+    scan_status_dir,
     status_path,
     tail_lines,
     write_status,
@@ -157,6 +159,12 @@ def cmd_check(args: argparse.Namespace) -> int:
     if d.enabled:
         print(f"               guild {d.guild_id} · alerts {d.alerts_channel_id} · commands {list(d.commands_channel_ids)}")
         print(f"               jobs channel {d.jobs_channel_id} · watchers role {d.watchers_role_id}")
+    b = cfg.dashboard
+    print(
+        f"dashboard:     channel {b.channel_id} · every {b.update_seconds:g}s · {b.theme}"
+        if b.channel_id
+        else "dashboard:     off (set [dashboard] channel_id to turn it on)"
+    )
     print(f"slack:         {'enabled' if cfg.slack.enabled else 'disabled'}")
     print(f"ntfy:          {'enabled' if cfg.ntfy.enabled else 'disabled'} ({cfg.ntfy.server}, topic {_mask(cfg.ntfy.topic)})")
     print(f"status dir:    {cfg.jobs.status_dir} ({'exists' if cfg.jobs.status_dir.is_dir() else 'missing: the bot creates it'})")
@@ -388,6 +396,19 @@ def cmd_status(args: argparse.Namespace) -> int:
         )
         print(f"{g.label:<14} {g.used_gb:>6.1f}/{g.total_gb:<7.1f} {g.free_gb:>8.1f} {util:>5} {temp:>5}  {procs or '-'}")
     reader.close()
+    if args.image:
+        # Imported here so the job hook never loads the drawing library.
+        from .dashboard import IdleTracker, build_dashboard, read_disks, render_png
+
+        snap = Snapshot(gpus=gpus, taken_at=time.time(), source=reader.source)
+        mapped = {u.linux_user for u in cfg.users}
+        jobs = [s for s in scan_status_dir(cfg.jobs.status_dir) if s.user in mapped]
+        data = build_dashboard(
+            cfg, snap, IdleTracker(), jobs, snap.taken_at,
+            lambda s: process_alive(s.pid, s.user), read_disks(cfg.dashboard.disks),
+        )
+        args.image.write_bytes(render_png(data, cfg.dashboard.theme))
+        print(f"wrote {args.image}")
     return 0
 
 
@@ -522,6 +543,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("status", help="print current GPU state")
     s.add_argument("--fake", type=Path, help="read the first state of a fake script instead")
+    s.add_argument("--image", type=Path, metavar="FILE.png", help="also save the dashboard picture")
     s.set_defaults(func=cmd_status)
 
     s = sub.add_parser("job", help="job hook for gpu_run.sh")

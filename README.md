@@ -31,6 +31,11 @@ connecting, measured).
 * **Status from your phone**: `/status` shows memory bars, utilisation,
   temperature, and who runs what (container and root processes are labelled, never
   attributed to a person).
+* **Live dashboard** (optional): one picture of every GPU in a `#gpu-status`
+  channel, refreshed every minute by editing the same message, so it never
+  notifies anyone. It shows utilisation, memory, who's on each GPU, GPUs whose
+  memory is held but idle, disk space and the `gpu_run.sh` queue. A short summary
+  also appears under the bot's name.
 * **Job alerts**: started / finished / crashed (with the last log lines) for jobs
   launched through [`scripts/gpu_run.sh`](scripts/gpu_run.sh), sent through a
   webhook so they work even when the bot is down.
@@ -127,6 +132,19 @@ discord_id = 100000000000000010
 linux_user = "alice"
 log_dir = "/data/alice/experiments/gpu_jobs"   # optional; default: [jobs] log_dir_template
 ```
+
+**Live dashboard:** create a read-only `#gpu-status` channel, let the bot's role
+**View Channel**, **Send Messages** and **Attach Files** there, then set:
+
+```toml
+[dashboard]
+channel_id = 100000000000000006
+disks = ["/data"]        # optional: show disk space
+```
+
+Preview the picture without Discord: `gpu-dibs status --image dashboard.png`.
+"Idle" means memory has been held at ≤ 5 % utilisation for `idle_minutes`
+(default 10). It's a hint: a job loading data can look idle too.
 
 The bot runs as one Linux user and can only read logs that user can read. If it
 can't read a log, `/mine` says *log not readable by the bot* instead of failing.
@@ -282,6 +300,8 @@ to simulate driver failures.
 | slash commands don't appear | check `guild_id`; the bot must be invited with the `applications.commands` scope; restart the bot (commands sync at start) |
 | "Please use me in #gpu-bot" | `commands_channel_ids` doesn't contain that channel |
 | `/watch` says ask an admin | give the bot's role **Manage Roles** and drag it above `@gpu-watchers` |
+| dashboard missing; log says `can't update the dashboard` | in `#gpu-status`, give the bot's role View Channel, Send Messages and Attach Files |
+| dashboard's "updated" time keeps growing | the bot is down or can't read the GPUs; `systemctl --user status gpu-dibs` |
 | free posts don't ping anyone | set `watchers_role_id`; give the bot "Mention All Roles" in `#gpu-alerts` |
 | `/mine`: log not readable by the bot | the bot's Linux user can't read that file; `chmod`/group, or accept it |
 | no job alerts | `gpu-dibs test-alert`; is `gpu-dibs` on PATH or `~/.local/bin/gpu-dibs`? is the user mapped? `/jobalerts on` |

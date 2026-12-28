@@ -8,6 +8,7 @@ guild and command channels, and posts only to channels named in the config.
 from __future__ import annotations
 
 import asyncio
+import io
 import logging
 import signal
 import time
@@ -21,6 +22,7 @@ from discord import app_commands
 
 from . import views
 from .config import Config, UserLink
+from .dashboard import Dashboard, IdleTracker, build_dashboard, dashboard_text, presence_text, read_disks, render_png
 from .gpu import GpuReader, GpuState, Snapshot
 from .jobs import process_alive, read_log_tail, recent_logs, scan_status_dir
 from .monitor import Clock, Engine, JobRelay, run_monitor
@@ -92,6 +94,8 @@ class GpuDibsBot(discord.Client):
         self.guild_obj = discord.Object(id=cfg.discord.guild_id)
         self.tree = GuardedTree(self)
         self._monitor_task: asyncio.Task[None] | None = None
+        self.idle = IdleTracker()
+        self._dashboard_task: asyncio.Task[None] | None = None
         register_commands(self)
 
     # ------------------------------------------------------------------ lifecycle
@@ -101,6 +105,8 @@ class GpuDibsBot(discord.Client):
         log.info("synced %d slash commands to guild %s", len(synced), self.cfg.discord.guild_id)
         self._monitor_task = asyncio.create_task(self._run_monitor(), name="gpu-monitor")
         self._monitor_task.add_done_callback(self._monitor_done)
+        if self.cfg.dashboard.channel_id:
+            self._dashboard_task = asyncio.create_task(self._run_dashboard(), name="dashboard")
 
     async def _run_monitor(self) -> None:
         await self.wait_until_ready()
@@ -125,6 +131,7 @@ class GpuDibsBot(discord.Client):
 
     def _set_latest(self, snap: Snapshot) -> None:
         self.latest = snap
+        self.idle.update(snap.gpus, snap.taken_at)
 
     async def on_ready(self) -> None:
         assert self.user is not None
@@ -134,11 +141,72 @@ class GpuDibsBot(discord.Client):
         if guild is None:
             log.error("the bot is not in guild %s; invite it with the OAuth2 URL from the setup guide", d.guild_id)
             return
-        for cid in (d.alerts_channel_id, *d.commands_channel_ids, d.jobs_channel_id):
+        for cid in (d.alerts_channel_id, *d.commands_channel_ids, d.jobs_channel_id, self.cfg.dashboard.channel_id):
             if cid and guild.get_channel(cid) is None:
                 log.warning("channel %s not found in %s (check config.toml)", cid, guild.name)
         if d.watchers_role_id and guild.get_role(d.watchers_role_id) is None:
             log.warning("watchers role %s not found in %s", d.watchers_role_id, guild.name)
+
+    # ------------------------------------------------------------------ dashboard
+
+    async def _run_dashboard(self) -> None:
+        """Refresh the dashboard message forever. Problems are logged, never fatal."""
+        await self.wait_until_ready()
+        shown_at: float | None = None
+        last_error = ""
+        while not self.is_closed():
+            snap = self.latest
+            # No new reading: leave the message alone so its "updated … ago" keeps growing.
+            if snap is None or snap.taken_at == shown_at:
+                await asyncio.sleep(2)
+                continue
+            try:
+                await self.update_dashboard(snap)
+                shown_at = snap.taken_at
+                if last_error:
+                    log.info("dashboard updates recovered")
+                last_error = ""
+            except Exception as exc:  # noqa: BLE001 - the dashboard must never stop the bot
+                error = f"{type(exc).__name__}: {exc}"
+                if error != last_error:  # once per problem, not once a minute
+                    log.warning("can't update the dashboard (will keep trying): %s", error)
+                last_error = error
+            await asyncio.sleep(self.cfg.dashboard.update_seconds)
+
+    def _draw_dashboard(self, snap: Snapshot) -> tuple[Dashboard, bytes]:
+        """Reads small files and draws the PNG; runs in a worker thread."""
+        mapped = {u.linux_user for u in self.cfg.users}
+        statuses = [s for s in scan_status_dir(self.cfg.jobs.status_dir) if s.user in mapped]
+        data = build_dashboard(
+            self.cfg, snap, self.idle, statuses, time.time(),
+            lambda s: process_alive(s.pid, s.user), read_disks(self.cfg.dashboard.disks),
+        )
+        return data, render_png(data, self.cfg.dashboard.theme)
+
+    async def update_dashboard(self, snap: Snapshot) -> None:
+        """Edit the one dashboard message, or post it if it doesn't exist (any more)."""
+        channel_id = self.cfg.dashboard.channel_id
+        assert channel_id is not None
+        data, png = await asyncio.to_thread(self._draw_dashboard, snap)
+        text = dashboard_text(data)
+
+        def picture() -> discord.File:
+            return discord.File(io.BytesIO(png), filename="gpu-dashboard.png", description="GPU dashboard")
+
+        channel = self.get_channel(channel_id) or await self.fetch_channel(channel_id)
+        message_id = self.store.dashboard_message(channel_id)
+        posted = False
+        if message_id is not None:
+            try:
+                message = channel.get_partial_message(message_id)  # type: ignore[union-attr]
+                await message.edit(content=text, attachments=[picture()])
+                posted = True
+            except discord.NotFound:
+                log.info("the dashboard message was deleted; posting a new one")
+        if not posted:
+            sent = await channel.send(text, file=picture(), silent=True)  # type: ignore[union-attr]
+            self.store.save_dashboard_message(channel_id, sent.id)
+        await self.change_presence(activity=discord.CustomActivity(name=presence_text(data)))
 
     # ------------------------------------------------------------------- delivery
 

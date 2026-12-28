@@ -41,6 +41,7 @@ ALERT_KINDS = frozenset(
 )
 LINUX_USER_RE = re.compile(r"^[a-z_][a-z0-9_.-]{0,31}\$?$")
 GPU_BACKENDS = ("auto", "nvml", "smi")
+DASHBOARD_THEMES = ("dark", "light")
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
 
 _MISSING = object()
@@ -86,6 +87,17 @@ class DiscordSettings:
     watchers_role_id: int | None = None
     token: str = field(default="", repr=False)
     jobs_webhook_url: str = field(default="", repr=False)
+
+
+@dataclass(frozen=True)
+class DashboardSettings:
+    """The self-updating dashboard message. Off unless a channel is set."""
+
+    channel_id: int | None = None
+    update_seconds: float = 60.0
+    theme: str = "dark"
+    idle_minutes: float = 10.0
+    disks: tuple[Path, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -139,6 +151,7 @@ class Config:
     free: FreeRules = field(default_factory=FreeRules)
     notify: NotifySettings = field(default_factory=NotifySettings)
     discord: DiscordSettings = field(default_factory=DiscordSettings)
+    dashboard: DashboardSettings = field(default_factory=DashboardSettings)
     slack: SlackSettings = field(default_factory=SlackSettings)
     ntfy: NtfySettings = field(default_factory=NtfySettings)
     jobs: JobSettings = field(default_factory=JobSettings)
@@ -311,7 +324,7 @@ def parse_config(
     source_path: Path | None = None,
 ) -> Config:
     """Validate a parsed TOML document. Pure: secrets come from ``env``."""
-    known_tables = {"server", "free", "notify", "discord", "jobs", "slack", "ntfy", "logging", "storage", "users"}
+    known_tables = {"server", "free", "notify", "discord", "dashboard", "jobs", "slack", "ntfy", "logging", "storage", "users"}
     warnings = [f"unknown section [{k}] (typo?)" for k in data if k not in known_tables]
     sections: list[_Section] = []
 
@@ -365,6 +378,21 @@ def parse_config(
             raise ConfigError("[discord] 'commands_channel_ids' needs at least one channel ID")
     if discord_enabled and not discord.watchers_role_id:
         warnings.append("[discord] watchers_role_id not set: free-GPU posts won't ping anyone and /watch is off")
+
+    b = section("dashboard")
+    theme = b.get("theme", str, "dark")
+    if theme not in DASHBOARD_THEMES:
+        raise ConfigError(f"[dashboard] 'theme' must be one of {DASHBOARD_THEMES}")
+    disks = b.get("disks", list, [])
+    if any(not isinstance(p, str) or not Path(p).is_absolute() for p in disks):
+        raise ConfigError("[dashboard] 'disks' must be a list of absolute paths")
+    dashboard = DashboardSettings(
+        channel_id=b.snowflake("channel_id", required=False),
+        update_seconds=b.number("update_seconds", 60.0, lo=15, hi=3600),
+        theme=theme,
+        idle_minutes=b.number("idle_minutes", 10.0, lo=0, hi=1440),
+        disks=tuple(Path(p) for p in disks),
+    )
 
     j = section("jobs")
     status_dir = Path(j.get("status_dir", str, str(DEFAULT_STATUS_DIR))).expanduser()
@@ -429,6 +457,7 @@ def parse_config(
         free=free,
         notify=notify,
         discord=discord,
+        dashboard=dashboard,
         slack=slack,
         ntfy=ntfy,
         jobs=jobs,

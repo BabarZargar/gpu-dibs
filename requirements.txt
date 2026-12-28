@@ -13,6 +13,7 @@ propcache==0.5.4
 typing_extensions==4.16.0
 yarl==1.25.1
 nvidia-ml-py==13.615.71
+pillow==13.0.0
 
 # Only on older/newer Pythons than the tested one:
 tomli==2.5.0; python_version < "3.11"

@@ -6,11 +6,12 @@ Never paste the bot token or webhook URL into a chat or a commit: they go in
 
 ## 1. Channels and role
 
-1. Create a category, e.g. `GPU`, with three text channels:
+1. Create a category, e.g. `GPU`, with these text channels:
    * `#gpu-alerts`: "GPU is free / busy again" posts (quiet, read-only)
    * `#gpu-jobs`: job started / finished / crashed (read-only)
    * `#gpu-bot`: where people type slash commands
-2. Make `#gpu-alerts` and `#gpu-jobs` read-only: **Edit Channel → Permissions →
+   * optional `#gpu-status`: the live dashboard (read-only)
+2. Make `#gpu-alerts`, `#gpu-jobs` and `#gpu-status` read-only: **Edit Channel → Permissions →
    Advanced → @everyone → Send Messages ✗**. (Webhook posts still work.)
 3. **Server Settings → Roles → Create Role** `gpu-watchers`. Leave **all** of its
    permissions off and leave "Allow anyone to @mention this role" off.
@@ -40,13 +41,14 @@ Never paste the bot token or webhook URL into a chat or a commit: they go in
 | View Channels | see the configured channels |
 | Send Messages | free/busy posts, `/notify` mentions |
 | Embed Links | the `/status` card |
+| Attach Files | the live dashboard picture |
 | Manage Roles | `/watch` and `/unwatch` add/remove **only** `@gpu-watchers` |
 
-Use OAuth2 → **URL Generator** (scopes `bot` + `applications.commands`, the four
-permissions above), or this URL with your Application ID (268454912 = those four):
+Use OAuth2 → **URL Generator** (scopes `bot` + `applications.commands`, the five
+permissions above), or this URL with your Application ID (268487680 = those five):
 
 ```text
-https://discord.com/oauth2/authorize?client_id=YOUR_APPLICATION_ID&scope=bot+applications.commands&permissions=268454912
+https://discord.com/oauth2/authorize?client_id=YOUR_APPLICATION_ID&scope=bot+applications.commands&permissions=268487680
 ```
 
 Open it, pick your server, **Authorize**. Discord creates a role named after the
@@ -62,7 +64,9 @@ bot. Then:
    **Send Messages ✓**, **Embed Links ✓**, **Mention @everyone, @here, and All
    Roles ✓** (so it can ping `@gpu-watchers` in this one channel; the code never
    pings @everyone or @here).
-3. Optional but tidy: Server Settings → **Integrations** → your bot →
+3. If you use the dashboard: `#gpu-status` → Edit Channel → Permissions → **+** →
+   the bot's role → **View Channel ✓**, **Send Messages ✓**, **Attach Files ✓**.
+4. Optional but tidy: Server Settings → **Integrations** → your bot →
    **Channels**: replace "All Channels" with `#gpu-bot`. The bot also enforces
    this itself.
 
@@ -88,6 +92,7 @@ on phones) → **Copy … ID**:
 | `alerts_channel_id` | `#gpu-alerts` |
 | `commands_channel_ids` | `#gpu-bot` |
 | `jobs_channel_id` | `#gpu-jobs` |
+| `[dashboard] channel_id` | `#gpu-status` |
 | `watchers_role_id` | Server Settings → Roles → `gpu-watchers` → ⋯ |
 | `[[users]] discord_id` | each person in the member list |
 

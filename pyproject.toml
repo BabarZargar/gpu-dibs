@@ -27,6 +27,7 @@ classifiers = [
 dependencies = [
     "discord.py>=2.4,<3",
     "nvidia-ml-py>=12.535",
+    "pillow>=10.1",
     "tomli>=2.0; python_version < '3.11'",
 ]
 

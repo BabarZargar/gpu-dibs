@@ -44,6 +44,18 @@ jobs_channel_id = 100000000000000004
 # this role. It must have no permissions of its own.
 watchers_role_id = 100000000000000005
 
+[dashboard]
+# A live picture of all GPUs in one message that the bot keeps editing (edits
+# don't notify anyone). Off until channel_id is set; use a read-only channel
+# such as #gpu-status. Also shows a short summary under the bot's name.
+# channel_id = 100000000000000006
+update_seconds = 60
+theme = "dark"              # or "light"
+# Flag a GPU as idle when its memory is held but it has done nothing this long.
+idle_minutes = 10
+# Disks to show, e.g. ["/data"]. Empty = none.
+disks = []
+
 [jobs]
 # Shared folder for job status files (bot and gpu_run.sh must agree).
 # /tmp is wiped on reboot, which is fine for live status.
