@@ -31,7 +31,7 @@ IDLE_UTIL = 5.0  # utilisation at or below this counts as doing nothing
 
 ACTIVE, IDLE, FREE = "in use", "idle", "free"
 CONTAINER = "container"
-MAX_PEOPLE = 5  # rows under the cards
+MAX_PEOPLE = 8  # rows under the cards
 MAX_JOBS = 6
 MAX_CARDS = 16
 CONTENT_LIMIT = 2000
@@ -281,7 +281,7 @@ def _hex(value: str) -> Colour:
 BOARD, CARD, TRACE, EMPTY = _hex("0B2621"), _hex("154239"), _hex("2C6155"), _hex("0F332C")
 SILK, DIM, GOLD, GREY = _hex("F3F4EA"), _hex("A9C4B8"), _hex("E3BC62"), _hex("8FA39B")
 IDLE_INK, ALERT = _hex("FFD98A"), _hex("FF9B73")
-PEOPLE = tuple(map(_hex, ("FF8F78", "7FC8F8", "CDA9F7", "F59BC6", "8FE0C0", "7D97F5", "BBDC6C")))
+PEOPLE = tuple(map(_hex, ("FF8F78", "7FC8F8", "CDA9F7", "F59BC6", "8FE0C0", "7D97F5", "BBDC6C", "D957D0", "1FB8B0", "E04F4F")))
 DISK_ALERT = 0.9
 
 WIDTH = 760  # layout units
@@ -446,10 +446,12 @@ def render_png(d: Dashboard) -> bytes:
     y_cards = 62
     y_cap = y_cards + -(-len(tiles) // cols) * row_h + 10
     y_low = y_cap + 22
-    people = [(u, h) for u, h in d.usage.hours if h >= 0.1][:MAX_PEOPLE] if d.show_hours else []
+    everyone = [(u, h) for u, h in d.usage.hours if h >= 0.1] if d.show_hours else []
+    people = everyone[:MAX_PEOPLE]
+    more_people = len(everyone) - len(people)
     jobs = d.jobs[:MAX_JOBS]
     more_jobs = len(d.jobs) - len(jobs)
-    rows = max(1, len(people), len(jobs) + (1 if more_jobs else 0))
+    rows = max(1, len(people) + (1 if more_people else 0), len(jobs) + (1 if more_jobs else 0))
     c = _Canvas(int(y_low + 32 + 24 * rows + 6))
 
     # headline, and the fullest disks on the right
@@ -483,6 +485,9 @@ def render_png(d: Dashboard) -> bytes:
             c.box(PAD + 122, y - 11, max(3, (half - 122 - 56) * hours / people[0][1]), 11, fill, 2)
             c.text(PAD + half, y, f"{hours:.0f} h" if hours >= 10 else f"{hours:.1f} h", 16, right=True)
 
+        if more_people:
+            c.text(PAD, y_low + 44 + 24 * len(people), f"{more_people} more", 16, DIM)
+
     # jobs
     x = PAD + half + 16 if d.show_hours else PAD
     end = WIDTH - PAD
@@ -493,12 +498,15 @@ def render_png(d: Dashboard) -> bytes:
         c.text(end, y_low + 18, f"{d.jobs_waiting} waiting, {d.jobs_running} running", 15, DIM, right=True)
     for i, (name, user, state) in enumerate(jobs):
         y = y_low + 44 + 24 * i
-        detail_room = (end - x) * 0.52
-        detail = f"{user}, {state}"
         known = user in d.usage.colours
         c.box(x, y - 10, 10, 10, PEOPLE[d.usage.colours[user] % len(PEOPLE)] if known else GREY, 2)
-        c.text(end, y, detail, 15, DIM, right=True, room=detail_room)
-        c.text(x + 16, y, name, 16, room=end - x - 28 - min(detail_room, c.width(detail, 15)))
+        # the GPU and time always fit; a long job or user name is shortened instead
+        state = f", {state}"
+        room = end - x - 28 - c.width(state, 15)
+        user_w = min(c.width(user, 15), max(room * 0.45, room - c.width(name, 16)))
+        c.text(end, y, state, 15, DIM, right=True)
+        c.text(end - c.width(state, 15), y, user, 15, DIM, right=True, room=user_w + 0.5)
+        c.text(x + 16, y, name, 16, room=room - user_w)
     if more_jobs:
         c.text(x, y_low + 44 + 24 * len(jobs), f"{more_jobs} more in /status", 16, DIM)
 

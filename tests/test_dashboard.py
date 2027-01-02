@@ -199,3 +199,19 @@ def test_bot_edits_one_message_and_reposts_if_deleted(tmp_path):
 
     asyncio.run(scenario())
     assert calls == [("send", 101), ("edit", 101), ("send", 102)]
+
+
+def test_picture_lists_eight_people_then_counts_the_rest(monkeypatch):
+    from gpu_dibs import dashboard
+
+    drawn = []
+    real = dashboard._Canvas.text
+    monkeypatch.setattr(dashboard._Canvas, "text", lambda c, x, y, t, *a, **k: (drawn.append(t), real(c, x, y, t, *a, **k)))
+    people = [f"user{i}" for i in range(10)]
+    procs = (GpuProcess(1, "a_long_username", "finetune.py", 9000, 0.0),)
+    usage = Usage(hours=[(u, 50.0 - i) for i, u in enumerate(people)])
+    render_png(dash([make_gpu(0, free_gb=8, procs=procs)], now=1500.0, usage=usage))
+    assert [t for t in drawn if t in people] == people[:8]
+    assert "2 more" in drawn
+    assert len(set(dashboard.PEOPLE)) >= dashboard.MAX_PEOPLE  # nobody listed shares a colour by default
+    assert ", GPU 0, 25 min" in drawn  # kept whole, separate from the name that may be shortened
